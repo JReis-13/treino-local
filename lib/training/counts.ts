@@ -1,7 +1,7 @@
 import type { TrainingData, TrainingPlanRecord } from "@/types/training";
 import { hiddenLegacyRecord, legacyIsHidden, pendingLegacyDeletion } from "@/lib/training/history-delete";
 import { historyEntries } from "@/lib/training/statistics";
-import { matchingLocalSession } from "@/lib/training/history-match";
+import { createLocalSessionMatcher } from "@/lib/training/history-match";
 
 export type SourceOccurrenceStatus = "hidden" | "represented by local session" | "source record";
 export type SourceOccurrenceReason = "PENDING_DELETION" | "HISTORY_DELETE" | "LEGACY_UNATTRIBUTED" |
@@ -12,12 +12,12 @@ export function planSessionCount(data: TrainingData, planId: string): number {
   return historyEntries(data).filter((entry) => entry.planId === planId).length;
 }
 
-export function sourceOccurrenceAudit(data: TrainingData, plan: TrainingPlanRecord) {
+export function sourceOccurrenceAudit(data: TrainingData, plan: TrainingPlanRecord, matchLocalSession = createLocalSessionMatcher(data)) {
   return plan.legacyCompletions.map((legacy) => {
     const hidden = legacyIsHidden(data, plan.id, legacy);
     const pending = pendingLegacyDeletion(data, plan.id, legacy);
     const hiddenRecord = hiddenLegacyRecord(data, plan.id, legacy);
-    const local = matchingLocalSession(data, plan, legacy);
+    const local = matchLocalSession(plan, legacy);
     const reason: SourceOccurrenceReason = pending ? "PENDING_DELETION" : hiddenRecord ?
       hiddenRecord.reason === "history_delete" ? "HISTORY_DELETE" : "LEGACY_UNATTRIBUTED" :
       local?.sourceReconciliation === "conflict" ? "RECONCILIATION_CONFLICT" :

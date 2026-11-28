@@ -8,20 +8,42 @@ import { aggregateSync } from "@/lib/training/sync-state";
 import { syncLabel } from "@/lib/sync-status";
 import type { LegacyCompletion, TrainingSession } from "@/types/training";
 import { legacyIsHidden } from "@/lib/training/history-delete";
-import { matchingLocalSession } from "@/lib/training/history-match";
+import { createLocalSessionMatcher } from "@/lib/training/history-match";
 import { sourceOccurrenceAudit } from "@/lib/training/counts";
 import { readSocialDiagnostics } from "@/lib/social/client";
 import { useHistoryView } from "@/components/use-history-view";
 
 type Entry = { type: "session"; session: TrainingSession; date: string } | { type: "legacy"; legacy: LegacyCompletion; planId: string; planName: string; date: string };
 
+function HistoryUndo() {
+  const { data, undoSessionDeletion, undoLegacyDeletion } = useApp();
+  const [clock, setClock] = useState(() => Date.now());
+  const sessions = (data?.pendingHistoryDeletions ?? []).filter(item => Date.parse(item.expiresAt) > clock);
+  const dates = (data?.pendingLegacyDeletions ?? []).filter(item => Date.parse(item.expiresAt) > clock);
+  const hasUndo = sessions.length > 0 || dates.length > 0;
+  useEffect(() => {
+    if (!hasUndo) return;
+    const timer = window.setInterval(() => setClock(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [hasUndo]);
+  if (!hasUndo) return null;
+  const secondsRemaining = (expiresAt: string) => Math.ceil((Date.parse(expiresAt) - clock) / 1000);
+  return <div className="history-undo-stack" role="status" aria-live="polite">
+    {sessions.map(item => <div className="history-undo" key={item.session.id}>
+      <span>Workout deleted · {secondsRemaining(item.expiresAt)}s</span>
+      <button type="button" onClick={() => undoSessionDeletion(item.session.id)}>Undo</button>
+    </div>)}
+    {dates.map(item => <div className="history-undo" key={`${item.planId}:${item.legacyId}`}>
+      <span>Imported date deleted · {secondsRemaining(item.expiresAt)}s</span>
+      <button type="button" onClick={() => undoLegacyDeletion(item.planId, item.legacyId)}>Undo</button>
+    </div>)}
+  </div>;
+}
+
 export default function HistoryPage() {
-  const { data, error, undoSessionDeletion, undoLegacyDeletion, restoreSourceDate, keepSourceDateHidden } = useApp();
+  const { data, error, restoreSourceDate, keepSourceDateHidden } = useApp();
   const [filter, setFilter] = useHistoryView(Boolean(data));
   const [deletedMessage, setDeletedMessage] = useState("");
-  const [clock, setClock] = useState(() => Date.now());
-  useEffect(() => { const timer = window.setInterval(() => setClock(Date.now()), 1000);
-    return () => window.clearInterval(timer); }, []);
   useEffect(() => {
     if (new URLSearchParams(window.location.search).get("deleted") === "1")
       setDeletedMessage(readSocialDiagnostics().deleteOutboxCount ?
@@ -29,8 +51,7 @@ export default function HistoryPage() {
         "Workout record removed from this device. Source spreadsheets remain unchanged.");
   }, []);
   if (!data) return <div className="loading">Loading history…</div>;
-  const undoable = (data.pendingHistoryDeletions ?? []).filter((item) => Date.parse(item.expiresAt) > clock);
-  const undoableLegacy = (data.pendingLegacyDeletions ?? []).filter((item) => Date.parse(item.expiresAt) > clock);
+  const matchLocalSession = createLocalSessionMatcher(data);
   const planId = filter === "active" ? data.activePlanId : filter === "all" ? undefined : filter;
   const sessions = data.sessions.filter((item) => item.status === "completed" &&
     item.sourceReconciliation !== "removed" && (!planId || item.planId === planId));
@@ -42,14 +63,14 @@ export default function HistoryPage() {
     item.source.kind === "google" && item.lastReconciliation)
     .reduce((sum, item) => sum + item.legacyCompletions.length, 0);
   const sourceReviews = data.plans.filter((item) => (!planId || item.id === planId) && item.source.kind === "google")
-    .flatMap((plan) => sourceOccurrenceAudit(data, plan).flatMap((item, index) =>
+    .flatMap((plan) => sourceOccurrenceAudit(data, plan, matchLocalSession).flatMap((item, index) =>
       item.status === "hidden" || item.reason === "RECONCILIATION_CONFLICT" ?
         [{ ...item, plan, legacy: plan.legacyCompletions[index] }] : []));
   const entries: Entry[] = sessions.map((session) => ({ type: "session", session, date: session.localDate! }));
   for (const plan of data.plans.filter((item) => !planId || item.id === planId)) {
     for (const legacy of plan.legacyCompletions) {
       if (legacyIsHidden(data, plan.id, legacy)) continue;
-      if (matchingLocalSession(data, plan, legacy)) continue;
+      if (matchLocalSession(plan, legacy)) continue;
       entries.push({ type: "legacy", legacy, planId: plan.id, planName: plan.name, date: legacy.date });
     }
   }
@@ -65,12 +86,8 @@ export default function HistoryPage() {
     return groups;
   }, []);
   return <div className="page-stack history-page"><div className="page-heading"><p className="eyebrow">YOUR PROGRESS</p><h1>History<span className="dot-accent">.</span></h1><p>Your sessions and imported dates, kept on this device.</p></div>
-    {(undoable.length > 0 || undoableLegacy.length > 0) && <div className="history-undo-stack" role="status" aria-live="polite">{undoable.map((item) =>
-      <div className="history-undo" key={item.session.id}><span>Workout deleted · {Math.max(1, Math.ceil((Date.parse(item.expiresAt) - clock) / 1000))}s</span>
-        <button type="button" onClick={() => undoSessionDeletion(item.session.id)}>Undo</button></div>)}
-      {undoableLegacy.map((item) => <div className="history-undo" key={`${item.planId}:${item.legacyId}`}>
-        <span>Imported date deleted · {Math.max(1, Math.ceil((Date.parse(item.expiresAt) - clock) / 1000))}s</span>
-        <button type="button" onClick={() => undoLegacyDeletion(item.planId, item.legacyId)}>Undo</button></div>)}</div>}
+    {((data.pendingHistoryDeletions?.length ?? 0) > 0 || (data.pendingLegacyDeletions?.length ?? 0) > 0) &&
+      <HistoryUndo />}
     {deletedMessage && <div className="context-note" role="status">{deletedMessage}</div>}
     {error && <div className="alert" role="alert">{error}</div>}
     {(removedSessions.length > 0 || removedDateCount > 0) && <div className="context-note"><strong>Google Sheets updated</strong>

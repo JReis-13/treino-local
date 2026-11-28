@@ -51,6 +51,20 @@ test("selected-plan completed sessions and current Sheet records stay distinct a
   assert.equal(sourceOccurrenceAudit(data, data.plans.find((item) => item.id === "J")!).length, 9);
 });
 
+test("same-day Sheet dates require an exact receipt when the date alone is ambiguous", () => {
+  const date = "2026-09-01";
+  const initial = addTraining(emptyTrainingData(), source("Plan", [date, date], "J"), undefined, undefined, "J");
+  const session = { ...local("J", "old-sync", date), syncStatus: "synced" as const };
+  const ambiguous = { ...initial, sessions: [session] };
+  assert.equal(planSessionCount(ambiguous, "J"), 3);
+  assert.deepEqual(sourceOccurrenceAudit(ambiguous, initial.plans[0]).map(item => item.status),
+    ["source record", "source record"]);
+  const receipted = { ...initial, sessions: [local("J", "old-sync", date, "E6")] };
+  assert.equal(planSessionCount(receipted, "J"), 2);
+  assert.deepEqual(sourceOccurrenceAudit(receipted, initial.plans[0]).map(item => item.status),
+    ["source record", "represented by local session"]);
+});
+
 test("a local hidden source occurrence remains visible in the verified Sheet count", () => {
   const imported = source("Plan", ["2026-09-01", "2026-09-02"], "J");
   const data = addTraining(emptyTrainingData(), imported, undefined, undefined, "J");

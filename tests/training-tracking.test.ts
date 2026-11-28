@@ -4,7 +4,15 @@ import { createBackup, parseBackup } from "../lib/training/backup";
 import { normalizeLoad, lastUsedLoad } from "../lib/training/loads";
 import { finishTrainingSession, sameDaySessions, startTrainingSession, updateTrainingBlock } from "../lib/training/session";
 import { emptyTrainingData, parseTrainingData } from "../lib/training/storage";
-import { filteredEntries, loadProgression, numericLoad, statsOverview } from "../lib/training/statistics";
+import { filteredEntries, loadProgression, numericLoad, startOfRange, statsOverview } from "../lib/training/statistics";
+
+test("calendar month filters clamp to the last day of a shorter month", () => {
+  assert.equal(startOfRange("3m", "2026-05-31"), "2026-02-28");
+  assert.equal(startOfRange("3m", "2028-05-31"), "2028-02-29");
+  assert.equal(startOfRange("6m", "2026-08-31"), "2026-02-28");
+  assert.equal(startOfRange("3m", "2026-05-12"), "2026-02-12");
+  assert.equal(startOfRange("4w", "2026-05-31"), "2026-05-04");
+});
 import type { TrainingData, TrainingPlanRecord } from "../types/training";
 
 const plan: TrainingPlanRecord = { id: "plan", name: "Training", source: { kind: "builtin", label: "Local" },

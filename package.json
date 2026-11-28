@@ -31,21 +31,21 @@
     "fast-xml-parser": "^5.2.5",
     "google-auth-library": "^11.1.0",
     "jszip": "^3.10.1",
-    "next": "^16.3.7",
+    "next": "^16.4.6",
     "postgres": "^3.4.9",
-    "react": "^19.2.0",
-    "react-dom": "^19.2.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "web-push": "^3.6.7"
   },
   "devDependencies": {
     "@playwright/test": "^1.63.0",
     "@types/node": "^22.15.0",
-    "@types/react": "^19.2.0",
+    "@types/react": "^19.3.3",
     "@types/react-dom": "^19.2.0",
     "@types/web-push": "^3.6.4",
     "esbuild": "^0.28.2",
     "eslint": "^9.35.0",
-    "eslint-config-next": "^16.3.7",
+    "eslint-config-next": "^16.4.6",
     "typescript": "^5.9.3"
   }
 }

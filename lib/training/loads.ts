@@ -22,6 +22,8 @@ export function resolveLoadHistory(data: TrainingData, planId: string, workout: 
   const plan = data.plans.find((item) => item.id === planId);
   if (!plan) return { matches: [], reason: "NO_HISTORY" };
   const key = exerciseKey(exercise.name);
+  const planLineage = planLineageKey(plan);
+  const workoutLineage = workoutLineageKey(workout);
   const currentNames = workout.blocks.filter((item): item is ExerciseBlock =>
     item.kind === "exercise" && exerciseKey(item.name) === key);
   const matches: ResolvedLoad[] = [];
@@ -29,11 +31,11 @@ export function resolveLoadHistory(data: TrainingData, planId: string, workout: 
   const sessions = data.sessions.filter((session) => session.status === "completed")
     .sort((a, b) => (b.completedAt ?? "").localeCompare(a.completedAt ?? ""));
   for (const session of sessions) {
-    if (sessionPlanLineageKey(data, session) !== planLineageKey(plan)) {
+    if (sessionPlanLineageKey(data, session) !== planLineage) {
       if (session.planId === planId) rejected = "PLAN_LINEAGE_MISMATCH";
       continue;
     }
-    if ((session.workoutLineageKey ?? workoutLineageKey(session.workoutSnapshot)) !== workoutLineageKey(workout)) {
+    if ((session.workoutLineageKey ?? workoutLineageKey(session.workoutSnapshot)) !== workoutLineage) {
       rejected = "WORKOUT_LINEAGE_MISMATCH"; continue;
     }
     const oldNames = session.workoutSnapshot.blocks.filter((item): item is ExerciseBlock =>
