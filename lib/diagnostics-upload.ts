@@ -37,7 +37,7 @@ function sanitizeLoadTrace(input: unknown): Dict | undefined {
       exerciseLineage: pseudonym("EXERCISE"),
       row: nullableIndex, column: nullableIndex, groupIndex: nullableIndex,
       loadRow: nullableIndex, loadColumn: nullableIndex,
-      template: (v) => oneOf(v, ["jonatha-v1", "milena-v1", "unknown", "builtin"]),
+      template: (v) => oneOf(v, ["jonatha-v1", "milena-v1", "milena-v2", "unknown", "builtin"]),
       parserVersion: (v) => bounded(v, 100), planVersion: (v) => bounded(v, 100000),
       sourceLoad: pseudonym("LOAD"), planLoad: pseudonym("LOAD"), sessionLoad: pseudonym("LOAD"),
       lastLoad: pseudonym("LOAD"), todayLoad: pseudonym("LOAD"),
@@ -105,7 +105,7 @@ export function sanitizeDebugReport(input: unknown): Dict {
     }) : undefined });
   const storage = fields(source.storage, { plans: bounded, completedSessions: bounded, activeSession: boolean,
     legacyDates: bounded, hiddenLegacyDates: bounded, diagnosticEvents: (v) => bounded(v, 500), diagnosticLogBytes: (v) => bounded(v, MAX_DIAGNOSTIC_UPLOAD_BYTES) });
-  const importer = fields(source.importer, { template: (v) => oneOf(v, ["jonatha-v1", "milena-v1", "unknown", "none"]),
+  const importer = fields(source.importer, { template: (v) => oneOf(v, ["jonatha-v1", "milena-v1", "milena-v2", "unknown", "none"]),
     parserVersion: (v) => bounded(v, 100), workoutCount: bounded, exerciseCount: bounded,
     loadBearingExercises: bounded, numericLoads: bounded, blankLoads: bounded, ambiguousLoads: bounded,
     warningCodes: (v) => Array.isArray(v) ? [...new Set(v.flatMap((item) => importerCode(item) ? [item as string] : []))].slice(0, 30) : undefined });

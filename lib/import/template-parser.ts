@@ -10,9 +10,32 @@ const simple = (value: string): string => value.trim().replace(/\s+/g, " ").toLo
 const warn = (warnings: ImportWarning[], code: string, message: string, location: string, severity: ImportWarning["severity"] = "warning") =>
   warnings.push({ code, message, location, severity });
 
-type TemplateVariant = "jonatha-v1" | "milena-v1";
+type TemplateVariant = "jonatha-v1" | "milena-v1" | "milena-v2";
+
+const sectionRows = [
+  { row: 26, section: "Challenge", equipment: "H", videos: ["I"], capacity: 1 },
+  { row: 30, section: "Strength", equipment: "J", videos: ["K", "L", "M"], capacity: 3 },
+  { row: 32, section: "Strength", equipment: "J", videos: ["K", "L", "M"], capacity: 3 },
+  { row: 36, section: "Core", equipment: "G", videos: ["H", "I", "J"], capacity: 3 },
+  { row: 40, section: "Cool-down", equipment: "G", videos: ["H"], capacity: 1 },
+];
+
+function sectionLayout(sheet: SourceSheet) {
+  const headers = [
+    [25, "desafio", "H", "I"], [29, "força", "J", "K"],
+    [35, "core", "G", "H"], [39, "desaceleração", "G", "H"],
+  ] as const;
+  return headers.every(([row, title, equipment, video]) =>
+    simple(display(sheet, `E${row - 1}`)).includes(title) &&
+    simple(display(sheet, `E${row}`)) === "exercícios" &&
+    simple(display(sheet, `F${row}`)) === (row === 39 ? "duração" : "repetições") &&
+    (equipment === "G" || simple(display(sheet, `G${row}`)) === "carga atual") &&
+    simple(display(sheet, equipment + row)) === "equipamento" &&
+    /v[ií]deo/.test(simple(display(sheet, video + row))));
+}
 
 function variantFor(sheet: SourceSheet): TemplateVariant {
+  if (sectionLayout(sheet)) return "milena-v2";
   const equipmentI = simple(display(sheet, "I25")).includes("equipamento");
   const equipmentJ = simple(display(sheet, "J25")).includes("equipamento");
   if (equipmentI && !equipmentJ && /v[ií]deo/.test(simple(display(sheet, "J25")))) return "jonatha-v1";
@@ -62,7 +85,8 @@ function completionGrid(sheet: SourceSheet, workoutId: string, warnings: ImportW
 
 function loadValues(sheet: SourceSheet, row: number, count: number, warnings: ImportWarning[], variant: TemplateVariant):
   Array<{ value?: string; source?: { cell: string; part?: number; parts?: number } }> {
-  const columns = variant === "jonatha-v1" ? ["G", "H"] : ["G", "H", "I"];
+  const columns = variant === "jonatha-v1" ? ["G", "H"] :
+    variant === "milena-v2" && row === 26 ? ["G"] : ["G", "H", "I"];
   const values = columns.map((col) => cell(sheet, `${col}${row}`));
   const used = values.map((value) => {
     if (!value) return undefined;
@@ -108,7 +132,8 @@ function loadValues(sheet: SourceSheet, row: number, count: number, warnings: Im
 }
 
 function structuredWorkout(sheet: SourceSheet, id: string, warnings: ImportWarning[], rir: number[], variant: TemplateVariant): TrainingWorkout {
-  if (!simple(display(sheet, "E18")).includes("aquecimento") || !simple(display(sheet, "E24")).includes("força")) {
+  const sectioned = variant === "milena-v2";
+  if (!simple(display(sheet, "E18")).includes("aquecimento") || (!sectioned && !simple(display(sheet, "E24")).includes("força"))) {
     throw new Error(`${sheet.name}: supported warm-up/strength markers were not found.`);
   }
   const blocks: TrainingWorkout["blocks"] = [];
@@ -118,10 +143,13 @@ function structuredWorkout(sheet: SourceSheet, id: string, warnings: ImportWarni
     blocks.push({ kind: "exercise", id: `${id}-warmup-${row}`, section: "Warm-up", name,
       prescription: display(sheet, `F${row}`).trim(), videoUrl: cell(sheet, `G${row}`)?.hyperlink, sourceCell: `E${row}` });
   }
-  const rows = variant === "jonatha-v1" ? [26, 28, 30, 32,
+  const rows = sectioned ? sectionRows.map(item => item.row) : variant === "jonatha-v1" ? [26, 28, 30, 32,
     ...(display(sheet, "E34").trim() && display(sheet, "F34").trim() ? [34] : [])] : [26, 28, 30, 32, 33];
   for (const row of rows) {
     const raw = lines(display(sheet, `E${row}`));
+    const layout = sectioned ? sectionRows.find(item => item.row === row) : undefined;
+    if (layout && (!raw.length || raw.length > layout.capacity || (layout.section === "Strength" && raw.length !== 3)))
+      throw new Error(`${sheet.name}!E${row}: unexpected exercise count for this section.`);
     if (raw.length === 0) continue;
     const challenge = variant === "milena-v1" && row === 33 && /desafio/i.test(raw[0]);
     if (row === 33 && !challenge) {
@@ -132,23 +160,25 @@ function structuredWorkout(sheet: SourceSheet, id: string, warnings: ImportWarni
     const names = challenge ? raw.slice(1) : raw;
     if (!names.length || names.length > 3) throw new Error(`${sheet.name}!E${row}: unsupported exercise group.`);
     const prescriptions = lines(display(sheet, `F${row}`));
-    const equipmentCol = variant === "jonatha-v1" ? "I" : "J";
+    const equipmentCol = layout?.equipment ?? (variant === "jonatha-v1" ? "I" : "J");
     const equipment = lines(display(sheet, `${equipmentCol}${row}`));
-    const links = (variant === "jonatha-v1" ? ["J", "K"] : ["K", "L", "M"]).map((col) => cell(sheet, `${col}${row}`)?.hyperlink).filter((value): value is string => Boolean(value));
-    const loads = loadValues(sheet, row, names.length, warnings, variant);
+    const slots = (layout?.videos ?? (variant === "jonatha-v1" ? ["J", "K"] : ["K", "L", "M"])).map(col => cell(sheet, col + row)?.hyperlink);
+    const links = layout ? slots : slots.filter(Boolean);
+    const loads = layout?.equipment === "G" ? [] : loadValues(sheet, row, names.length, warnings, variant);
     if (prescriptions.length === 1 && names.length > 1) warn(warnings, "shared-prescription", "One prescription appears to apply to multiple exercises.", `${sheet.name}!F${row}`);
     if (prescriptions.length !== 1 && prescriptions.length !== names.length) warn(warnings, "prescription-count", "Prescription lines do not match exercise names; review the displayed workout before use.", `${sheet.name}!F${row}`, "warning");
     if (equipment.length === 1 && names.length > 1) warn(warnings, "shared-equipment", "One equipment entry may apply to the whole group.", `${sheet.name}!${equipmentCol}${row}`, "info");
     if (equipment.length > 1 && equipment.length !== names.length) warn(warnings, "equipment-count", "Equipment lines do not match exercise names.", `${sheet.name}!${row}`);
-    if (links.length < names.length) warn(warnings, "missing-video", "Fewer video links than exercises; verify this group.", `${sheet.name}!${row}`, "warning");
-    if (links.length > names.length) warn(warnings, "extra-video", "More video links than exercises; additional reference links were not assigned.", `${sheet.name}!${row}`);
-    names.forEach((name, index) => blocks.push({ kind: "exercise", id: `${id}-${challenge ? "challenge" : "strength"}-${row}-${index + 1}`,
-      section: challenge ? "Challenge" : "Strength", name, prescription: prescriptions[index] ?? prescriptions[0] ?? "",
+    if (names.some((_, index) => !links[index])) warn(warnings, "missing-video", "Fewer video links than exercises; verify this group.", `${sheet.name}!${row}`, "warning");
+    if (links.slice(names.length).some(Boolean)) warn(warnings, "extra-video", "More video links than exercises; additional reference links were not assigned.", `${sheet.name}!${row}`);
+    const section = layout?.section ?? (challenge ? "Challenge" : "Strength");
+    names.forEach((name, index) => blocks.push({ kind: "exercise", id: `${id}-${section.toLowerCase()}-${row}-${index + 1}`,
+      section, name, prescription: prescriptions[index] ?? prescriptions[0] ?? "",
       equipment: equipment[index] ?? (equipment.length === 1 && (variant !== "jonatha-v1" || equipment[0] === "Polia") ? equipment[0] : undefined), defaultLoad: loads[index]?.value,
       loadSource: loads[index]?.source,
       videoUrl: links[index], groupId: names.length > 1 ? `${id}-group-${row}` : undefined, sourceCell: `E${row}` }));
   }
-  for (let row = 34; row <= (variant === "milena-v1" ? 45 : 34); row++) {
+  for (let row = sectioned ? 41 : 34; row <= (variant === "jonatha-v1" ? 34 : 45); row++) {
     if (variant === "jonatha-v1" && row === 34 && display(sheet, "F34").trim()) continue;
     const note = display(sheet, `E${row}`).trim();
     if (note) blocks.push({ kind: "instruction", id: `${id}-note-${row}`, section: "Notes", heading: "Training note", text: note, sourceCell: `E${row}` });
@@ -195,8 +225,10 @@ export function parseTrainingSnapshot(snapshot: SourceSnapshot, source: Training
     let variant: TemplateVariant;
     try { variant = isInstruction ? template ?? "milena-v1" : variantFor(sheet); }
     catch { throw new Error(`Equipment/video headers do not match a supported workbook layout. ${layoutGuidance(snapshot)}`); }
-    if (template && template !== variant && !isInstruction) throw new Error("Workout sheets use incompatible known layouts.");
-    if (!template) template = variant;
+    if (!isInstruction) {
+      if (template && template !== variant) throw new Error("Workout sheets use incompatible known layouts.");
+      template = variant;
+    }
     const grid = completionGrid(sheet, id, warnings);
     if (grid.mapping) mappings[id] = grid.mapping;
     legacyCompletions.push(...grid.history);
@@ -214,15 +246,16 @@ export function parseTrainingSnapshot(snapshot: SourceSnapshot, source: Training
     for(const annotation of sheet.annotations??[]) {
       const row=annotation.cell.match(/\d+$/)?.[0],col=annotation.cell.replace(/\d+$/,"");
       const rowBlocks=workout?.blocks.filter(b=>b.kind==="exercise"&&b.sourceCell===`E${row}`)??[];
-      const equipment= simple(display(sheet,"I25")).includes("equipamento")?"I":"J";
-      const videos=equipment==="I"?["J","K"]:["K","L","M"];
+      const layout = template === "milena-v2" ? sectionRows.find(item => item.row === Number(row)) : undefined;
+      const equipment= layout?.equipment ?? (simple(display(sheet,"I25")).includes("equipamento")?"I":"J");
+      const videos=layout?.videos ?? (equipment==="I"?["J","K"]:["K","L","M"]);
       const matched=workout?.blocks.filter(b=>b.kind==="exercise"&&(b.sourceCell===annotation.cell||b.loadSource?.cell===annotation.cell||
         (b.sourceCell===`E${row}`&&(["F",equipment].includes(col)||rowBlocks[videos.indexOf(col)]===b))));
       if(!matched?.length) {warn(warnings,"annotation-unassigned","An Excel comment does not map uniquely to an exercise field; it remains preserved in the workbook.",`${sheet.name}!${annotation.cell}`,"info");continue;}
       for(const block of matched) if(block.kind==="exercise") block.sourceNotes=[...(block.sourceNotes??[]),{...annotation,shared:matched.length>1}];
     }
   }
-  const nextSource = source.kind === "builtin" ? source : { ...source, template: template ?? "unknown", mappings };
+  const nextSource = source.kind === "builtin" ? source : { ...source, template: template ?? "milena-v1", mappings };
   const noteContributions = snapshot.sheets.flatMap(sheet => sheet.noteContributions ?? []).filter(note => {
     const workout = workouts.find(item => mappings[item.id]?.sheetName === note.sheet);
     const matches = workout?.blocks.filter(block => block.kind === "exercise" && noteIdentity(block) === note.identity);
